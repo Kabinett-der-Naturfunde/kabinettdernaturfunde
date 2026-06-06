@@ -84,6 +84,25 @@ export default function ObjectDetailPage() {
     fetchObject();
   }, [id]);
 
+  // Scroll-spy: highlight the nav item for whichever section is in view
+  useEffect(() => {
+    const ids = ["overview", "media", "model3d", "location", "science", "value", "literature", "history"];
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((e) => e.isIntersecting)
+          .sort((a, b) => b.intersectionRatio - a.intersectionRatio);
+        if (visible[0]) setActiveSection(visible[0].target.id);
+      },
+      { rootMargin: "-20% 0px -60% 0px", threshold: [0.1, 0.5, 1] }
+    );
+    ids.forEach((sid) => {
+      const el = document.getElementById(sid);
+      if (el) observer.observe(el);
+    });
+    return () => observer.disconnect();
+  }, [obj]);
+
   const uploadImage = async (file: File) => {
     setUploading(true);
     const fileName = `${Date.now()}-${file.name}`;
@@ -170,6 +189,108 @@ export default function ObjectDetailPage() {
     </span>
   );
 
+  // Generate and download a clean PDF datasheet for this object
+  const downloadPDF = async () => {
+    if (!obj) return;
+    const { jsPDF } = await import("jspdf");
+    const doc = new jsPDF({ unit: "mm", format: "a4" });
+    const pageW = 210;
+    const margin = 18;
+    let y = margin;
+    const gold: [number, number, number] = [201, 168, 76];
+
+    doc.setFillColor(15, 15, 15);
+    doc.rect(0, 0, pageW, 32, "F");
+    doc.setTextColor(gold[0], gold[1], gold[2]);
+    doc.setFontSize(9);
+    doc.text("STEINWIKI - DIGITALES NATURKUNDE KABINETT", margin, 13);
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(18);
+    doc.text(String(obj.title || "Objekt"), margin, 23);
+    doc.setTextColor(160, 160, 160);
+    doc.setFontSize(10);
+    doc.text([obj.type, obj.inventory_number].filter(Boolean).join("  -  "), margin, 29);
+    y = 44;
+
+    const section = (heading: string, rows: [string, string][]) => {
+      const visible = rows.filter(([, vv]) => vv && vv !== DASH);
+      if (visible.length === 0) return;
+      if (y > 260) { doc.addPage(); y = margin; }
+      doc.setTextColor(gold[0], gold[1], gold[2]);
+      doc.setFontSize(11);
+      doc.text(heading, margin, y);
+      y += 2;
+      doc.setDrawColor(220, 220, 220);
+      doc.line(margin, y, pageW - margin, y);
+      y += 6;
+      doc.setFontSize(9);
+      visible.forEach(([label, value]) => {
+        if (y > 280) { doc.addPage(); y = margin; }
+        doc.setTextColor(110, 110, 110);
+        doc.text(label, margin, y);
+        doc.setTextColor(30, 30, 30);
+        const ls = doc.splitTextToSize(String(value), pageW - margin - 70);
+        doc.text(ls, margin + 55, y);
+        y += Math.max(6, ls.length * 5);
+      });
+      y += 6;
+    };
+
+    if (obj.description) {
+      doc.setTextColor(gold[0], gold[1], gold[2]); doc.setFontSize(11); doc.text("Kurzbeschreibung", margin, y); y += 2;
+      doc.setDrawColor(220, 220, 220); doc.line(margin, y, pageW - margin, y); y += 6;
+      doc.setTextColor(30, 30, 30); doc.setFontSize(9);
+      const dl = doc.splitTextToSize(obj.description, pageW - margin * 2);
+      doc.text(dl, margin, y); y += dl.length * 5 + 6;
+    }
+
+    section("Klassifikation", [
+      ["Reich", val(obj.taxon_reich)], ["Stamm", val(obj.taxon_stamm)],
+      ["Klasse", val(obj.taxon_klasse)], ["Ordnung", val(obj.taxon_ordnung)],
+      ["Familie", val(obj.taxon_familie)], ["Gattung", val(obj.taxon_gattung)],
+      ["Art", obj.taxon_art ? String(obj.taxon_art) : (obj.scientific_name || DASH)],
+    ]);
+    section("Geologische Daten", [
+      ["Zeitalter", val(obj.geological_era)], ["Epoche / Stufe", val(obj.epoch_stage)],
+      ["Alter", val(obj.age_text)], ["Gestein", val(obj.rock_type)],
+      ["Entstehungsraum", val(obj.formation_environment)], ["Lagerstaette", val(obj.deposit)],
+    ]);
+    section("Physikalische Eigenschaften", [
+      ["Durchmesser", val(obj.diameter)], ["Dicke", val(obj.thickness)],
+      ["Gewicht", val(obj.weight)], ["Farbe", val(obj.color)],
+      ["Erhaltung", val(obj.preservation || obj.condition)], ["Oberflaeche", val(obj.surface)],
+      ["Besonderheiten", val(obj.special_features)],
+    ]);
+    section("Fundort", [
+      ["Ort", val(obj.location)], ["Region", val(obj.region)],
+      ["Land", val(obj.land)], ["GPS", gpsFormatted],
+    ]);
+    section("Wert & Seltenheit", [
+      ["Schaetzwert", obj.estimated_value ? `EUR ${Number(obj.estimated_value).toLocaleString("de-DE")}` : DASH],
+      ["Marktwert", obj.market_value ? `EUR ${Number(obj.market_value).toLocaleString("de-DE")}` : DASH],
+      ["Seltenheit", obj.rarity ? `${rarityScore}/5 (${obj.rarity})` : DASH],
+    ]);
+    section("Sammlungsinformationen", [
+      ["Kategorie", val(obj.type)], ["Inventarnummer", val(obj.inventory_number)],
+      ["Zustand", val(obj.condition)], ["Erfasst von", val(obj.recorded_by)],
+      ["Erfasst am", obj.created_at ? new Date(obj.created_at).toLocaleDateString("de-DE") : DASH],
+    ]);
+
+    if (obj.literature) {
+      if (y > 250) { doc.addPage(); y = margin; }
+      doc.setTextColor(gold[0], gold[1], gold[2]); doc.setFontSize(11); doc.text("Literatur & Quellen", margin, y); y += 2;
+      doc.setDrawColor(220, 220, 220); doc.line(margin, y, pageW - margin, y); y += 6;
+      doc.setTextColor(30, 30, 30); doc.setFontSize(9);
+      obj.literature.split("\n").filter(Boolean).forEach(line => {
+        if (y > 285) { doc.addPage(); y = margin; }
+        const ll = doc.splitTextToSize("- " + line.trim(), pageW - margin * 2);
+        doc.text(ll, margin, y); y += ll.length * 5 + 1;
+      });
+    }
+
+    doc.save(`${obj.inventory_number || "objekt"}.pdf`);
+  };
+
   return (
     <AdminGuard>
       <div className="flex h-screen bg-black overflow-hidden">
@@ -187,13 +308,16 @@ export default function ObjectDetailPage() {
             <p className="text-xs text-zinc-700 uppercase tracking-wider px-2 mb-2">Objekt</p>
             <nav className="space-y-0.5">
               {SECTIONS.map(({ id: sid, label, icon: Icon }) => (
-                <button key={sid} onClick={() => setActiveSection(sid)}
+                <button key={sid} onClick={() => {
+                    setActiveSection(sid);
+                    document.getElementById(sid)?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  }}
                   className={`w-full flex items-center gap-2.5 px-2 py-2 rounded-lg text-xs transition-all text-left ${
                     activeSection === sid
                       ? "bg-zinc-800 text-white"
                       : "text-zinc-500 hover:text-white hover:bg-zinc-900"
                   }`}>
-                  <Icon size={13} className={activeSection === sid ? "text-white" : "text-zinc-600"} />
+                  <Icon size={13} className={activeSection === sid ? "text-[#c9a84c]" : "text-zinc-600"} />
                   {label}
                 </button>
               ))}
@@ -204,16 +328,34 @@ export default function ObjectDetailPage() {
             <p className="text-xs text-zinc-700 uppercase tracking-wider px-2 mb-2">Aktionen</p>
             <div className="space-y-0.5">
               {[
-                { label: "PDF-Export", icon: Download, href: "#" },
+                { label: "PDF-Export", icon: Download, onClick: () => downloadPDF() },
                 { label: "Etikett drucken", icon: Printer, href: `/objects/${obj.inventory_number}/label` },
                 { label: "Objekt bearbeiten", icon: Pencil, href: `/objects/${obj.inventory_number}/edit` },
-                { label: "Teilen", icon: Share2, href: "#" },
-              ].map(({ label, icon: Icon, href }) => (
-                <Link key={label} href={href}
-                  className="flex items-center gap-2.5 px-2 py-2 rounded-lg text-xs text-zinc-500 hover:text-white hover:bg-zinc-900 transition-all">
-                  <Icon size={13} className="text-zinc-600" />
-                  {label}
-                </Link>
+                { label: "Teilen", icon: Share2, onClick: async () => {
+                    try {
+                      if (navigator.share) {
+                        await navigator.share({ title: obj.title, url: publicUrl });
+                      } else {
+                        await navigator.clipboard.writeText(publicUrl);
+                        alert("Link kopiert:\n" + publicUrl);
+                      }
+                    } catch { /* user cancelled */ }
+                  }
+                },
+              ].map(({ label, icon: Icon, href, onClick }) => (
+                href ? (
+                  <Link key={label} href={href}
+                    className="flex items-center gap-2.5 px-2 py-2 rounded-lg text-xs text-zinc-500 hover:text-white hover:bg-zinc-900 transition-all">
+                    <Icon size={13} className="text-zinc-600" />
+                    {label}
+                  </Link>
+                ) : (
+                  <button key={label} onClick={onClick}
+                    className="w-full flex items-center gap-2.5 px-2 py-2 rounded-lg text-xs text-zinc-500 hover:text-white hover:bg-zinc-900 transition-all text-left">
+                    <Icon size={13} className="text-zinc-600" />
+                    {label}
+                  </button>
+                )
               ))}
             </div>
           </div>
@@ -285,6 +427,8 @@ export default function ObjectDetailPage() {
               </div>
             </div>
 
+            {activeSection === "overview" && (
+            <div>
             {/* 3-column grid */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
 
@@ -298,7 +442,7 @@ export default function ObjectDetailPage() {
                   <div className="lg:col-span-7 space-y-4">
 
                 {/* Main image */}
-                <div className={`${card} overflow-hidden relative group`}>
+                <div id="media" className={`${card} overflow-hidden relative group scroll-mt-6`}>
                   {mainImage ? (
                     <>
                       <img src={mainImage.url} alt={obj.title}
@@ -381,7 +525,7 @@ export default function ObjectDetailPage() {
               <div className="lg:col-span-5 space-y-4">
 
                 {/* Kurzbeschreibung */}
-                <div className={`${card} p-5`}>
+                <div id="overview" className={`${card} p-5 scroll-mt-6`}>
                   <h3 className="text-sm font-semibold text-white mb-3">Kurzbeschreibung</h3>
                   <p className="text-xs text-zinc-400 leading-relaxed">
                     {obj.description || DASH}
@@ -418,7 +562,7 @@ export default function ObjectDetailPage() {
               {/* ── RIGHT: Location, Value, 3D, Quickinfo ── */}
               <div className="lg:col-span-3 space-y-4">
                 {/* Fundort */}
-                <div className={`${card} p-5`}>
+                <div id="location" className={`${card} p-5 scroll-mt-6`}>
                   <h3 className="text-sm font-semibold text-white mb-3">Fundort</h3>
                   <div className="space-y-2.5">
                     <div className="flex items-start gap-2">
@@ -441,7 +585,7 @@ export default function ObjectDetailPage() {
                 </div>
 
                 {/* Wert & Seltenheit */}
-                <div className={`${card} p-5`}>
+                <div id="value" className={`${card} p-5 scroll-mt-6`}>
                   <h3 className="text-sm font-semibold text-white mb-4">Wert & Seltenheit</h3>
                   <div className="space-y-2.5">
                     <div className="flex justify-between items-center gap-3">
@@ -477,7 +621,7 @@ export default function ObjectDetailPage() {
 
                 {/* 3D Model */}
                 {(obj.sketchfab_id || obj.model_3d_url) && (
-                  <div className={`${card} p-5`}>
+                  <div id="model3d" className={`${card} p-5 scroll-mt-6`}>
                     <h3 className="text-sm font-semibold text-white mb-3">3D-Modell</h3>
                     {obj.sketchfab_id && (
                       <div className="relative w-full rounded-xl overflow-hidden" style={{ paddingBottom: "56.25%" }}>
@@ -527,7 +671,7 @@ export default function ObjectDetailPage() {
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mt-4">
 
                 {/* Geologische Daten */}
-                <div className={`${card} p-5`}>
+                <div id="science" className={`${card} p-5 scroll-mt-6`}>
                   <h3 className="text-sm font-semibold text-white mb-4">Geologische Daten</h3>
                   <div className="space-y-2.5">
                     {[
@@ -613,7 +757,7 @@ export default function ObjectDetailPage() {
               </div>
 
               {/* Wissenschaftliche Notizen */}
-              <div className={`${card} p-5`}>
+              <div id="history" className={`${card} p-5 scroll-mt-6`}>
                 <h3 className="text-sm font-semibold text-white mb-3">Wissenschaftliche Notizen</h3>
                 <p className="text-xs text-zinc-400 leading-relaxed whitespace-pre-line">
                   {val(obj.scientific_notes)}
@@ -621,7 +765,7 @@ export default function ObjectDetailPage() {
               </div>
 
               {/* Literatur & Quellen */}
-              <div className={`${card} p-5 flex flex-col`}>
+              <div id="literature" className={`${card} p-5 flex flex-col scroll-mt-6`}>
                 <h3 className="text-sm font-semibold text-white mb-3">Literatur & Quellen</h3>
                 <div className="space-y-2 flex-1">
                   {obj.literature
@@ -648,6 +792,317 @@ export default function ObjectDetailPage() {
                 )}
               </div>
             </div>
+            </div>
+            )}
+
+            {/* ── Single-card views (one section at a time) ── */}
+            {activeSection !== "overview" && (
+            <div className="max-w-4xl">
+
+              {/* Bilder & Medien */}
+              {activeSection === "media" && (
+                <div className="space-y-4">
+                  <div className={`${card} overflow-hidden relative group`} style={{ background: "#0a0a0a" }}>
+                    {mainImage ? (
+                      <>
+                        <div className="w-full h-[420px] flex items-center justify-center p-6">
+                          <img src={mainImage.url} alt={obj.title} className="max-w-full max-h-full object-contain" />
+                        </div>
+                        <button onClick={() => setMainExpanded(true)}
+                          className="absolute top-3 right-3 bg-black/40 hover:bg-black/70 text-zinc-300 hover:text-white p-2 rounded-lg border border-zinc-700/60 transition-colors">
+                          <Maximize2 size={14} />
+                        </button>
+                      </>
+                    ) : (
+                      <div className="w-full h-[420px] flex flex-col items-center justify-center gap-3">
+                        <Gem size={32} className="text-zinc-700" />
+                        <p className="text-xs text-zinc-600">Kein Bild vorhanden</p>
+                      </div>
+                    )}
+                  </div>
+                  <div className={`${card} p-5`}>
+                    <div className="flex items-center justify-between mb-3">
+                      <h3 className="text-sm font-semibold text-white">Galerie</h3>
+                      <span className="text-xs text-zinc-600">{images.length} Bild{images.length !== 1 ? "er" : ""}</span>
+                    </div>
+                    <div className="grid grid-cols-6 gap-2 mb-3">
+                      {images.map((img) => (
+                        <div key={img.id} className="relative group/thumb">
+                          <img src={img.url} alt=""
+                            className={`w-full h-16 object-cover rounded-lg cursor-pointer transition-all ${
+                              img.main ? "ring-2 ring-[#c9a84c]" : "opacity-60 hover:opacity-100"
+                            }`}
+                            onClick={() => setMainImage(img.id, img.url)} />
+                          {img.main && (
+                            <div className="absolute top-1 left-1">
+                              <Star size={9} className="text-[#c9a84c] fill-[#c9a84c]" />
+                            </div>
+                          )}
+                          <div className="absolute inset-0 bg-black/60 opacity-0 group-hover/thumb:opacity-100 transition-opacity rounded-lg flex items-center justify-center gap-1">
+                            {!img.main && (
+                              <button onClick={() => setMainImage(img.id, img.url)} className="bg-white/20 backdrop-blur-sm text-white p-1 rounded">
+                                <Star size={9} />
+                              </button>
+                            )}
+                            <button onClick={() => removeImage(img.id)} className="bg-red-500/80 text-white p-1 rounded">
+                              <Trash2 size={9} />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                      <label className="w-full h-16 border border-dashed border-zinc-700 rounded-lg flex items-center justify-center cursor-pointer hover:border-zinc-500 transition-colors">
+                        {uploading ? (
+                          <div className="w-4 h-4 border border-zinc-600 border-t-zinc-400 rounded-full animate-spin" />
+                        ) : (
+                          <Upload size={13} className="text-zinc-600" />
+                        )}
+                        <input type="file" multiple accept="image/*" className="hidden" onChange={handleFileInput} />
+                      </label>
+                    </div>
+                    <div
+                      onDragOver={e => { e.preventDefault(); setDragOver(true); }}
+                      onDragLeave={() => setDragOver(false)}
+                      onDrop={handleFileDrop}
+                      className={`border border-dashed rounded-xl p-4 text-center transition-colors ${
+                        dragOver ? "border-zinc-500 bg-zinc-900" : "border-zinc-800"
+                      }`}>
+                      <p className="text-xs text-zinc-700">Bilder hierher ziehen oder klicken</p>
+                    </div>
+                  </div>
+                  <div className={`${card} p-5`}>
+                    <h3 className="text-sm font-semibold text-white mb-3">QR-Code</h3>
+                    <div className="flex justify-center mb-3 bg-white rounded-xl p-4 w-fit mx-auto">
+                      <QRCodeSVG value={publicUrl} size={120} />
+                    </div>
+                    <p className="text-xs text-zinc-700 text-center break-all">{publicUrl}</p>
+                  </div>
+                </div>
+              )}
+
+              {/* 3D-Modell */}
+              {activeSection === "model3d" && (
+                <div className={`${card} p-5`}>
+                  <h3 className="text-sm font-semibold text-white mb-3">3D-Modell</h3>
+                  {obj.sketchfab_id ? (
+                    <div className="relative w-full rounded-xl overflow-hidden" style={{ paddingBottom: "56.25%" }}>
+                      <iframe
+                        title={obj.title}
+                        src={`https://sketchfab.com/models/${obj.sketchfab_id}/embed?autostart=0&ui_theme=dark`}
+                        className="absolute inset-0 w-full h-full"
+                        allow="autoplay; fullscreen; xr-spatial-tracking"
+                        allowFullScreen
+                      />
+                    </div>
+                  ) : obj.model_3d_url ? (
+                    <a href={obj.model_3d_url} target="_blank" rel="noopener noreferrer"
+                      className="flex items-center justify-center gap-2 w-full py-3 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors text-sm">
+                      <Box size={14} /> 3D-Modell öffnen
+                    </a>
+                  ) : (
+                    <p className="text-xs text-zinc-500">{DASH}</p>
+                  )}
+                </div>
+              )}
+
+              {/* Fundort & Karte */}
+              {activeSection === "location" && (
+                <div className={`${card} p-5`}>
+                  <h3 className="text-sm font-semibold text-white mb-3">Fundort</h3>
+                  <div className="space-y-2.5">
+                    <div className="flex items-start gap-2">
+                      <MapPin size={13} className="text-[#c9a84c] mt-0.5 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-xs text-zinc-200">{val(obj.location)}</p>
+                        {obj.region && <p className="text-xs text-zinc-500">{obj.region}</p>}
+                        {obj.land && <p className="text-xs text-zinc-500">{obj.land}</p>}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" className="shrink-0"><circle cx="12" cy="12" r="10" stroke="#71717a" strokeWidth="1.6"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20" stroke="#71717a" strokeWidth="1.2"/></svg>
+                      <p className="text-xs text-zinc-400">{gpsFormatted}</p>
+                    </div>
+                  </div>
+                  <Link href="/atlas"
+                    className="mt-4 inline-block text-xs text-center bg-zinc-900 border border-zinc-800 text-zinc-300 hover:text-white hover:bg-zinc-800 rounded-lg px-4 py-2 transition-colors">
+                    In Karte anzeigen
+                  </Link>
+                </div>
+              )}
+
+              {/* Wissenschaft */}
+              {activeSection === "science" && (
+                <div className="space-y-4">
+                  <div className={`${card} p-5`}>
+                    <h3 className="text-sm font-semibold text-white mb-4">Geologische Daten</h3>
+                    <div className="space-y-2.5">
+                      {[
+                        { label: "Geologisches Zeitalter", value: val(obj.geological_era) },
+                        { label: "Epoche / Stufe", value: val(obj.epoch_stage) },
+                        { label: "Alter", value: val(obj.age_text) },
+                        { label: "Gestein", value: val(obj.rock_type) },
+                        { label: "Entstehungsraum", value: val(obj.formation_environment) },
+                        { label: "Lagerstätte", value: val(obj.deposit) },
+                      ].map(({ label, value }) => (
+                        <div key={label} className="grid grid-cols-[180px_1fr] gap-3">
+                          <span className="text-xs text-zinc-500">{label}</span>
+                          <span className="text-xs text-zinc-200">{value}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div className={`${card} p-5`}>
+                    <h3 className="text-sm font-semibold text-white mb-4">Physikalische Eigenschaften</h3>
+                    <div className="space-y-2.5">
+                      {[
+                        { label: "Durchmesser", value: val(obj.diameter) },
+                        { label: "Dicke", value: val(obj.thickness) },
+                        { label: "Gewicht", value: val(obj.weight) },
+                        { label: "Farbe", value: val(obj.color) },
+                        { label: "Erhaltung", value: val(obj.preservation || obj.condition) },
+                        { label: "Oberfläche", value: val(obj.surface) },
+                        { label: "Besonderheiten", value: val(obj.special_features) },
+                      ].map(({ label, value }) => (
+                        <div key={label} className="grid grid-cols-[180px_1fr] gap-3">
+                          <span className="text-xs text-zinc-500">{label}</span>
+                          <span className="text-xs text-zinc-200">{value}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Wert & Seltenheit */}
+              {activeSection === "value" && (
+                <div className="space-y-4">
+                  <div className={`${card} p-5`}>
+                    <h3 className="text-sm font-semibold text-white mb-4">Wert & Seltenheit</h3>
+                    <div className="space-y-2.5">
+                      <div className="flex justify-between items-center gap-3">
+                        <span className="text-xs text-zinc-500">Schätzwert (EUR)</span>
+                        <span className="text-xs text-zinc-200">{obj.estimated_value ? `€ ${Number(obj.estimated_value).toLocaleString("de-DE")}` : DASH}</span>
+                      </div>
+                      <div className="flex justify-between items-center gap-3">
+                        <span className="text-xs text-zinc-500">Marktwert (EUR)</span>
+                        <span className="text-xs text-zinc-200">{obj.market_value ? `€ ${Number(obj.market_value).toLocaleString("de-DE")}` : DASH}</span>
+                      </div>
+                      <div className="flex justify-between items-center gap-3">
+                        <span className="text-xs text-zinc-500">Durchschnittswert pro Objekt</span>
+                        <span className="text-xs text-zinc-200">
+                          {obj.estimated_value && obj.market_value
+                            ? `€ ${Math.round((Number(obj.estimated_value) + Number(obj.market_value)) / 2).toLocaleString("de-DE")}`
+                            : DASH}
+                        </span>
+                      </div>
+                      <div className="flex justify-between items-center gap-3">
+                        <span className="text-xs text-zinc-500">Seltenheit</span>
+                        <span className="text-xs text-zinc-200">
+                          {rarityScore > 0
+                            ? <span className="inline-flex items-center gap-1.5"><StarRating score={rarityScore} /><span className="text-zinc-500">({rarityScore}/5)</span></span>
+                            : DASH}
+                        </span>
+                      </div>
+                      <div className="flex justify-between items-center gap-3">
+                        <span className="text-xs text-zinc-500">Häufigkeit</span>
+                        <span className="text-xs text-zinc-200">{val(obj.rarity)}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className={`${card} p-5`}>
+                    <h3 className="text-sm font-semibold text-white mb-4">Schnellinfos</h3>
+                    <div className="space-y-2.5">
+                      {[
+                        { icon: Gem, label: "Mohs-Härte", value: val(obj.mohs_hardness) },
+                        { icon: Layers, label: "Dichte", value: obj.density ? `${obj.density} g/cm³` : DASH },
+                        { icon: MapPin, label: "Fundtyp", value: val(obj.find_type) === DASH ? "Einzelfund" : String(obj.find_type) },
+                        { icon: Hash, label: "Anzahl", value: val(obj.quantity) === DASH ? "1" : String(obj.quantity) },
+                        { icon: Scissors, label: "Präparation", value: val(obj.preparation) === DASH ? "Unpräpariert" : String(obj.preparation) },
+                        { icon: Star, label: "Sammlungswert", value: <StarRating score={obj.collection_value ? Number(obj.collection_value) : 0} /> },
+                      ].map(({ icon: Icon, label, value }) => (
+                        <div key={label} className="flex items-center justify-between gap-3">
+                          <span className="flex items-center gap-2 text-xs text-zinc-500">
+                            <Icon size={13} className="text-zinc-600" /> {label}
+                          </span>
+                          <span className="text-xs text-zinc-200">{value}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Literatur & Quellen */}
+              {activeSection === "literature" && (
+                <div className={`${card} p-5`}>
+                  <h3 className="text-sm font-semibold text-white mb-3">Literatur & Quellen</h3>
+                  <div className="space-y-2">
+                    {obj.literature
+                      ? obj.literature.split("\n").filter(Boolean).map((line, i) => (
+                          <div key={i} className="flex items-start gap-2">
+                            <span className="text-zinc-600 mt-0.5 shrink-0">•</span>
+                            {line.trim().startsWith("http") ? (
+                              <a href={line.trim()} target="_blank" rel="noopener noreferrer"
+                                className="text-xs text-zinc-400 hover:text-white transition-colors break-all leading-relaxed">
+                                {line.trim()}
+                              </a>
+                            ) : (
+                              <p className="text-xs text-zinc-400 leading-relaxed">{line.trim()}</p>
+                            )}
+                          </div>
+                        ))
+                      : <p className="text-xs text-zinc-400">{DASH}</p>
+                    }
+                  </div>
+                </div>
+              )}
+
+              {/* Historie & Notizen */}
+              {activeSection === "history" && (
+                <div className="space-y-4">
+                  <div className={`${card} p-5`}>
+                    <h3 className="text-sm font-semibold text-white mb-3">Fundgeschichte</h3>
+                    <div className="flex gap-4">
+                      <p className="text-xs text-zinc-400 leading-relaxed flex-1">{val(obj.find_history)}</p>
+                      {obj.find_history_image ? (
+                        <img src={String(obj.find_history_image)} alt="Fundgeschichte"
+                          className="w-32 h-28 object-cover rounded-xl shrink-0" />
+                      ) : null}
+                    </div>
+                  </div>
+                  <div className={`${card} p-5`}>
+                    <h3 className="text-sm font-semibold text-white mb-3">Wissenschaftliche Notizen</h3>
+                    <p className="text-xs text-zinc-400 leading-relaxed whitespace-pre-line">{val(obj.scientific_notes)}</p>
+                  </div>
+                  <div className={`${card} p-5`}>
+                    <h3 className="text-sm font-semibold text-white mb-4">Sammlungsinformationen</h3>
+                    <div className="space-y-2.5">
+                      {[
+                        { label: "Kategorie", value: val(obj.type) },
+                        { label: "Sammlung", value: val(obj.collection) === DASH ? "Hauptsammlung" : String(obj.collection) },
+                        { label: "Inventarnummer", value: val(obj.inventory_number) },
+                        { label: "Zustand", value: val(obj.condition) },
+                        { label: "Erfasst von", value: val(obj.recorded_by) },
+                        { label: "Erfasst am", value: obj.created_at ? new Date(obj.created_at).toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" }) : DASH },
+                      ].map(({ label, value }) => (
+                        <div key={label} className="grid grid-cols-[140px_1fr] gap-3">
+                          <span className="text-xs text-zinc-500">{label}</span>
+                          <span className="text-xs text-zinc-200">{value}</span>
+                        </div>
+                      ))}
+                      <div className="grid grid-cols-[140px_1fr] gap-3">
+                        <span className="text-xs text-zinc-500">Sichtbarkeit</span>
+                        <span className="text-xs text-zinc-200 inline-flex items-center gap-1.5">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                          {val(obj.visibility) === DASH ? "Öffentlich" : String(obj.visibility)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+            </div>
+            )}
 
           </div>
         </main>
